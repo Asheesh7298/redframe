@@ -1,0 +1,42 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <title>Redframe input test</title>
+  <style>
+    body { margin: 0; color: #153129; font: 18px sans-serif; }
+    header { padding: 16px; height: 64px; box-sizing: border-box; }
+    input { width: 480px; font: inherit; }
+    #counter { float: left; width: 32px; height: 32px; margin-right: 16px; }
+    #list { height: 528px; overflow-y: auto; }
+    .row { line-height: 48px; padding-left: 64px; border-left: 48px solid; }
+    .row:nth-child(even) { background: #eef4f2; }
+  </style>
+</head>
+<body>
+  <header>
+    <span id="counter"></span>
+    <input aria-label="Type here" placeholder="Type here">
+  </header>
+  <div id="list"></div>
+  <script>
+    const field = document.querySelector("input");
+    const counter = document.getElementById("counter");
+    const list = document.getElementById("list");
+    function update() {
+      const length = field.value.length;
+      const expected = "abcdefghijklmnopqrstuvwxyz".repeat(4).slice(0, length);
+      counter.style.backgroundColor = field.value === expected ? "rgb(20, " + length + ", 140)" : "red";
+    }
+    field.addEventListener("input", update);
+    update();
+    for (let row = 0; row < 200; row++) {
+      const item = document.createElement("div");
+      item.className = "row";
+      item.textContent = "Row " + row;
+      item.style.borderLeftColor = "rgb(" + row + ", 90, 140)";
+      list.appendChild(item);
+    }
+  </script>
+</body>
+</html>

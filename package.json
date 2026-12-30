@@ -11,7 +11,8 @@
   "scripts": {
     "build": "node prepare.ts",
     "typecheck": "tsc",
-    "benchmark": "node benchmark.ts"
+    "benchmark": "node benchmark.ts",
+    "test:rendering": "xvfb-run -a -s \"-screen 0 1280x800x24\" node rendering.ts"
   },
   "devDependencies": {
     "@types/node": "24.19.5",
