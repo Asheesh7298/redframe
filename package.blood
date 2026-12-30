@@ -1,0 +1,8 @@
+Package {
+    name: "redframe"
+    entry: "redframe.main"
+    ffi: Ffi {
+        symbols: ["redframe_*"]
+        linux: Link { c_sources: ["native.c"], libs: ["X11", "png"] }
+    }
+}

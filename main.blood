@@ -1,0 +1,208 @@
+namespace redframe;
+
+extern service Native {
+    fn publish(from: std.ffi.CStr, to: std.ffi.CStr) -> i32 = "redframe_publish"
+    fn start(path: std.ffi.CStr) -> i32 = "redframe_start"
+    fn send(message: [u8]) -> i32 = "redframe_send"
+    fn recv(mut buffer: [u8]) -> i32 = "redframe_recv"
+    fn open(width: i32, height: i32) -> i32 = "redframe_open"
+    fn title(title: std.ffi.CStr) = "redframe_title"
+    fn frame(png: [u8]) -> i32 = "redframe_frame"
+    fn event(mut x: i32, mut y: i32) -> i32 = "redframe_event"
+}
+
+@derive(std.Show)
+struct RedframeError { message: str }
+
+fn require(ok: bool, message: str) fails { RedframeError } {
+    if !ok { fail RedframeError { message: message.clone() } }
+}
+
+struct Browser {
+    id: u64,
+    session: str,
+    response: Vec<u8>,
+}
+
+fn request(mut browser: Browser, method: str, params: str) -> std.json.Cursor from browser
+    needs { Native } fails { RedframeError, std.json.Bad } {
+    browser.id += 1
+    let session = if browser.session == "" { "" } else {
+        ",\"sessionId\":${std.json.encode(browser.session)}"
+    }
+    let message = "{\"id\":${browser.id},\"method\":${std.json.encode(method)},\"params\":${params}${session}}"
+    require(Native.send(std.bytes.of_str(message).view_of()) == 0, "Could not send ${method} to Blood Browser")?
+    loop {
+        let length = Native.recv(mut browser.response[..])
+        require(length > 0, "Blood Browser did not answer ${method}")?
+        let response = std.json.Cursor.new(browser.response[0..length.to_u64()])
+        let id = try { response.field("id")?.as_u64()? } catch { _ => 0 }
+        if id == browser.id {
+            let error = try { response.field("error")?.field("message")?.as_str()? } catch { _ => "" }
+            require(error == "", "${method}: ${error}")?
+            return response.field("result")?
+        }
+    }
+}
+
+fn evaluate(mut browser: Browser, expression: str) -> str
+    needs { Native } fails { RedframeError, std.json.Bad } {
+    let response = request(mut browser, "Runtime.evaluate",
+        "{\"expression\":${std.json.encode(expression)},\"returnByValue\":true,\"awaitPromise\":true}")?
+    let error = try { response.field("exceptionDetails")?.field("text")?.as_str()? } catch { _ => "" }
+    require(error == "", "Bridge evaluation failed: ${error}")?
+    response.field("result")?.field("value")?.as_str()?
+}
+
+fn draw(mut browser: Browser, mut pixels: Vec<u8>)
+    needs { Native } fails { RedframeError, std.json.Bad, std.Malformed } {
+    let image = request(mut browser, "Page.captureScreenshot", "{\"format\":\"png\"}")?
+    let data = image.field("data")?.as_str()?
+    let length = std.enc.base64_decode_into(std.bytes.of_str(data).view_of(), .Standard, mut pixels[..])?
+    require(Native.frame(pixels[0..length]) == 0, "Could not paint the Blood Browser frame")?
+}
+
+fn local_url(path: str) -> str {
+    let url = "file://"
+    let hex = "0123456789ABCDEF"
+    for byte in std.bytes.of_str(path) {
+        if (byte >= 65 && byte <= 90) || (byte >= 97 && byte <= 122) ||
+            (byte >= 48 && byte <= 57) || byte == 45 || byte == 46 ||
+            byte == 47 || byte == 95 || byte == 126 {
+            url.push(std.text.from_utf8([byte]) ?? "")
+        } else {
+            url.push("%")
+            url.push(std.text.from_utf8([hex.byte((byte >> 4).to_u64()), hex.byte((byte & 15).to_u64())]) ?? "")
+        }
+    }
+    url
+}
+
+fn launch(renderer: str, root: str)
+    needs { Native, std.sys.Clock, std.sys.Stdio, std.mem.Arena }
+    fails { RedframeError, std.json.Bad, std.Malformed, std.sys.IoError } {
+    require(Native.start(std.ffi.CStr.from_str(renderer)?) == 0, "Could not start Blood Browser")?
+    let browser = Browser { id: 0, session: "", response: Vec.filled(4194304, 0u8) }
+    let target = request(mut browser, "Target.createTarget", "{\"url\":\"about:blank\"}")?
+        .field("targetId")?.as_str()?
+    browser.session = request(mut browser, "Target.attachToTarget",
+        "{\"targetId\":${std.json.encode(target)},\"flatten\":true}")?.field("sessionId")?.as_str()?
+    let _ = request(mut browser, "Emulation.setDeviceMetricsOverride",
+        "{\"width\":960,\"height\":600,\"deviceScaleFactor\":1,\"mobile\":false}")?
+    let url = local_url("${root}/index.html")
+    let init = "(() => { if (window !== window.top || location.href !== ${std.json.encode(url)}) return; let title = ''; Object.defineProperty(window, 'desktop', { value: Object.freeze({ setTitle(value) { if (typeof value === 'string' && value.length <= 80 && !/[\\x00-\\x1f\\x7f]/.test(value)) title = value; } }) }); Object.defineProperty(window, '__redframeTakeTitle', { value() { const value = title; title = ''; return value; } }); })();"
+    let _ = request(mut browser, "Page.addScriptToEvaluateOnNewDocument", "{\"source\":${std.json.encode(init)}}")?
+    let navigation = request(mut browser, "Page.navigate", "{\"url\":${std.json.encode(url)}}")?
+    let error = try { navigation.field("errorText")?.as_str()? } catch { _ => "" }
+    require(error == "", "Could not load index.html: ${error}")?
+    let ready = false
+    for _ in 0..200 {
+        let state = evaluate(mut browser, "document.readyState === 'complete' && typeof window.__redframeTakeTitle === 'function' ? 'ready' : 'loading'")?
+        if state == "ready" {
+            ready = true
+            break
+        }
+        std.sys.Clock.sleep(std.time.millis(15))
+    }
+    require(ready, "The frontend did not finish loading")?
+    require(Native.open(960, 600) == 0, "Could not open an X11 window. Check DISPLAY.")?
+    let initial_title = evaluate(mut browser,
+        "new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(() => resolve(document.title || 'Redframe'))))")?
+    Native.title(std.ffi.CStr.from_str(initial_title)?)
+    let pixels = Vec.filled(3145728, 0u8)
+    draw(mut browser, mut pixels)?
+    std.sys.Stdio.write_out("REDFRAME_READY\n")?
+    loop {
+        let x: i32 = 0
+        let y: i32 = 0
+        let kind = Native.event(mut x, mut y)
+        if kind == 0 { break }
+        let event = if kind == 1 { "mousePressed" } else { "mouseReleased" }
+        let _ = request(mut browser, "Input.dispatchMouseEvent",
+            "{\"type\":${std.json.encode(event)},\"x\":${x},\"y\":${y},\"button\":\"left\",\"clickCount\":1}")?
+        if kind == 2 {
+            draw(mut browser, mut pixels)?
+            let title = evaluate(mut browser, "typeof window.__redframeTakeTitle === 'function' ? window.__redframeTakeTitle() : ''")?
+            if title != "" { Native.title(std.ffi.CStr.from_str(title)?) }
+        }
+    }
+}
+
+fn copy_assets(source: str, target: str) needs { std.sys.Fs } fails { std.sys.IoError, RedframeError } {
+    std.sys.Fs.create_dir_mode(target, 493)?
+    for file in std.sys.Fs.list(source)? {
+        let src = "${source}/${file.name}"
+        let dst = "${target}/${file.name}"
+        match file.kind {
+            .Dir => copy_assets(src, dst)?,
+            .File => { let _ = std.sys.Fs.copy_file_with(src, dst, std.sys.CopyOptions {})? },
+            _ => fail RedframeError { message: "Expected a regular file or directory: ${src}" },
+        }
+    }
+}
+
+fn package_app(executable: str, home: str, root: str, destination: str)
+    needs { Native, std.mem.Arena, std.sys.Fs, std.sys.Process, std.sys.Stdio }
+    fails { std.sys.IoError, std.Malformed, RedframeError } {
+    let output = std.sys.Fs.resolve(destination)?
+    require(output != root && !output.starts_with("${root}/"), "Choose an output directory outside the frontend directory")?
+    require(!std.sys.Fs.exists(output)?, "Output directory already exists: ${output}")?
+    let stage = "${output}.redframe-${std.sys.Process.pid()}"
+    std.sys.Fs.create_dir_mode(stage, 493)?
+    try {
+        copy_assets(root, "${stage}/app")?
+        for name in [
+            "blood-browser", "BLOOD-BROWSER-LICENSE", "BLOOD-BROWSER-NOTICES",
+            "BLOOD-LICENSE", "BLOOD-THIRD-PARTY-NOTICES.md", "BLOOD-UNICODE-LICENSE.txt",
+            "REDFRAME-LICENSE",
+        ] {
+            require(std.sys.Fs.exists("${home}/${name}")?, "Missing runtime distribution file: ${name}")?
+            let _ = std.sys.Fs.copy_file_with("${home}/${name}", "${stage}/${name}", std.sys.CopyOptions {})?
+        }
+        let _ = std.sys.Fs.copy_file_with(executable, "${stage}/redframe", std.sys.CopyOptions {})?
+        let status = Native.publish(std.ffi.CStr.from_str(stage)?, std.ffi.CStr.from_str(output)?)
+        require(status == 0, "Could not publish package to ${output} (errno ${status})")?
+    } catch {
+        error => {
+            let _ = std.sys.Fs.remove_tree(stage) ?? ()
+            fail error
+        },
+    }
+    std.sys.Stdio.write_out("Built ${output}/redframe\n")?
+}
+
+fn run() needs { std.sys.Host, Native, std.mem.Arena }
+    fails { RedframeError, std.json.Bad, std.Malformed, std.sys.IoError, std.NotFound } {
+    let args = std.os.args()
+    let executable = std.sys.Process.self_path()?
+    let home = std.path.parent(executable)?
+    if args.len() == 1 && (args[0] == "--help" || args[0] == "-h") {
+        std.sys.Stdio.write_out("redframe dev <frontend-directory>\nredframe build <frontend-directory> [output-directory]\n")?
+        return
+    }
+    let dev = args.len() == 2 && args[0] == "dev"
+    let build = (args.len() == 2 || args.len() == 3) && args[0] == "build"
+    require(args.len() == 0 || dev || build, "Usage: redframe dev <directory> | redframe build <directory> [output]")?
+    let root = std.sys.Fs.resolve(if args.len() == 0 { "${home}/app" } else { args[1].clone() })?
+    require(std.sys.Fs.exists("${root}/index.html")?, "Missing ${root}/index.html")?
+    if build {
+        let output = if args.len() == 3 { args[2].clone() } else { "redframe-app" }
+        package_app(executable, home, root, output)?
+    } else {
+        launch("${home}/blood-browser", root)?
+    }
+}
+
+pub fn main() fails { std.json.Bad, std.Malformed, std.sys.IoError, std.NotFound } {
+    provide { std.sys.Host, std.mem.Arena, Native } {
+        try {
+            run()?
+        } catch {
+            RedframeError { message } => {
+                std.sys.Stdio.eprintln(message)
+                std.sys.Process.exit(1)
+            },
+            _ => ?,
+        }
+    }
+}

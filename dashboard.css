@@ -1,0 +1,23 @@
+* { box-sizing: border-box; }
+body { margin: 0; background: #f3f5f4; color: #192c25; font: 15px Arial, sans-serif; }
+main { width: 880px; margin: 0 auto; }
+header, .heading, .metrics, .bars, .labels { display: flex; justify-content: space-between; }
+header { height: 64px; align-items: center; border-bottom: 1px solid #d7e1dc; }
+.brand, h1, h2, p { margin: 0; }
+.brand { font-size: 25px; font-weight: 700; }
+.context, article p, .labels { color: #52665d; }
+.heading { align-items: flex-end; margin: 28px 0 22px; }
+h1 { font-size: 40px; margin-top: 5px; }
+.periods { display: flex; background: #e1eae5; padding: 4px; border-radius: 10px; }
+button { font: inherit; border: 0; padding: 9px 16px; border-radius: 7px; color: #274236; background: transparent; cursor: pointer; }
+button[aria-pressed="true"] { background: #214a39; color: #fff; }
+article, .chart { background: #fff; border: 1px solid #d7e1dc; border-radius: 12px; }
+article { width: 282px; padding: 18px; }
+article strong { display: block; font-size: 30px; margin-top: 8px; }
+.growth { color: #20774b; }
+.chart { margin-top: 18px; padding: 18px 20px; }
+h2 { font-size: 18px; }
+.bars { height: 192px; align-items: flex-end; border-bottom: 1px solid #d7e1dc; margin-top: 12px; padding: 0 12px; }
+.bar { width: 80px; border-radius: 6px 6px 0 0; background: #579677; }
+.bar:last-child { background: #214a39; }
+.labels { margin-top: 10px; }
