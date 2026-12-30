@@ -1,5 +1,11 @@
 namespace redframe;
 
+// Matches InputKind in native.c.
+const CLOSE: i32 = 0
+const PRESS: i32 = 1
+const TEXT: i32 = 3
+const WHEEL: i32 = 4
+
 extern service Native {
     fn publish(from: std.ffi.CStr, to: std.ffi.CStr) -> i32 = "redframe_publish"
     fn start(path: std.ffi.CStr) -> i32 = "redframe_start"
@@ -8,7 +14,7 @@ extern service Native {
     fn open(width: i32, height: i32) -> i32 = "redframe_open"
     fn title(title: std.ffi.CStr) = "redframe_title"
     fn frame(png: [u8]) -> i32 = "redframe_frame"
-    fn event(mut x: i32, mut y: i32) -> i32 = "redframe_event"
+    fn event(mut x: i32, mut y: i32, mut value: i32) -> i32 = "redframe_event"
 }
 
 @derive(std.Show)
@@ -115,12 +121,21 @@ fn launch(renderer: str, root: str)
     loop {
         let x: i32 = 0
         let y: i32 = 0
-        let kind = Native.event(mut x, mut y)
-        if kind == 0 { break }
-        let event = if kind == 1 { "mousePressed" } else { "mouseReleased" }
-        let _ = request(mut browser, "Input.dispatchMouseEvent",
-            "{\"type\":${std.json.encode(event)},\"x\":${x},\"y\":${y},\"button\":\"left\",\"clickCount\":1}")?
-        if kind == 2 {
+        let value: i32 = 0
+        let kind = Native.event(mut x, mut y, mut value)
+        if kind == CLOSE { break }
+        if kind == TEXT {
+            let text = std.text.from_utf8([value.to_u8()])?
+            let _ = request(mut browser, "Input.insertText", "{\"text\":${std.json.encode(text)}}")?
+        } else if kind == WHEEL {
+            let _ = request(mut browser, "Input.dispatchMouseEvent",
+                "{\"type\":\"mouseWheel\",\"x\":${x},\"y\":${y},\"deltaX\":0,\"deltaY\":${value}}")?
+        } else {
+            let event = if kind == PRESS { "mousePressed" } else { "mouseReleased" }
+            let _ = request(mut browser, "Input.dispatchMouseEvent",
+                "{\"type\":${std.json.encode(event)},\"x\":${x},\"y\":${y},\"button\":\"left\",\"clickCount\":1}")?
+        }
+        if kind != PRESS {
             draw(mut browser, mut pixels)?
             let title = evaluate(mut browser, "typeof window.__redframeTakeTitle === 'function' ? window.__redframeTakeTitle() : ''")?
             if title != "" { Native.title(std.ffi.CStr.from_str(title)?) }

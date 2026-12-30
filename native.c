@@ -181,18 +181,32 @@ int32_t redframe_frame(const unsigned char *data, size_t length) {
     return 0;
 }
 
-int32_t redframe_event(int32_t *x, int32_t *y) {
+enum InputKind { CLOSE, PRESS, RELEASE, TEXT, WHEEL };
+
+int32_t redframe_event(int32_t *x, int32_t *y, int32_t *value) {
     for (;;) {
         XEvent event;
         XNextEvent(display, &event);
         if (event.type == Expose && event.xexpose.count == 0) paint();
         if (event.type == DestroyNotify ||
-            (event.type == ClientMessage && (Atom)event.xclient.data.l[0] == close_message) ||
-            (event.type == KeyPress && XLookupKeysym(&event.xkey, 0) == XK_Escape)) return 0;
-        if ((event.type == ButtonPress || event.type == ButtonRelease) && event.xbutton.button == Button1) {
-            *x = event.xbutton.x;
-            *y = event.xbutton.y;
-            return event.type == ButtonPress ? 1 : 2;
+            (event.type == ClientMessage && (Atom)event.xclient.data.l[0] == close_message)) return CLOSE;
+        if (event.type == KeyPress) {
+            if (XLookupKeysym(&event.xkey, 0) == XK_Escape) return CLOSE;
+            if (event.xkey.state & (ControlMask | Mod1Mask | Mod4Mask)) continue;
+            char characters[8];
+            int count = XLookupString(&event.xkey, characters, sizeof characters, NULL, NULL);
+            if (count == 1 && characters[0] >= 32 && characters[0] <= 126) {
+                *value = characters[0];
+                return TEXT;
+            }
+        }
+        if (event.type != ButtonPress && event.type != ButtonRelease) continue;
+        *x = event.xbutton.x;
+        *y = event.xbutton.y;
+        if (event.xbutton.button == Button1) return event.type == ButtonPress ? PRESS : RELEASE;
+        if (event.type == ButtonPress && (event.xbutton.button == Button4 || event.xbutton.button == Button5)) {
+            *value = event.xbutton.button == Button4 ? -48 : 48;
+            return WHEEL;
         }
     }
 }
