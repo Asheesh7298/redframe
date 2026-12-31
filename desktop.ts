@@ -5,18 +5,7 @@ import { mkdtempSync, readFileSync, rmSync, existsSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
-
-function xdo(...args: string[]) {
-  return execFileSync("xdotool", args, { encoding: "utf8", timeout: 5000 }).trim();
-}
-
-async function expectTitle(id: string, expected: string) {
-  for (let attempt = 0; attempt < 50; attempt++) {
-    if (xdo("getwindowname", id) === expected) return;
-    await sleep(30);
-  }
-  assert.equal(xdo("getwindowname", id), expected);
-}
+import { xdo, expectTitle } from "./x11-test.ts";
 
 async function expectRepaint(id: string, width: number, height: number) {
   // Read the button's green corner before any further input can trigger a paint.
