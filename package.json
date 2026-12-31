@@ -16,7 +16,8 @@
     "test:assets": "xvfb-run -a node assets.ts",
     "test:desktop": "xvfb-run -a -s \"-screen 0 1920x1080x24\" node desktop.ts",
     "build:notes": "node build-notes.ts",
-    "test:notes": "npm run build:notes && xvfb-run -a node notes-test.ts"
+    "test:notes": "npm run build:notes && xvfb-run -a node notes-test.ts",
+    "verify:release": "npm run typecheck && npm run build && npm run build:notes && unshare -Ucn sh -ec \"npm run test:desktop && npm run test:rendering && node verify-release.ts\""
   },
   "devDependencies": {
     "@types/node": "24.19.5",
