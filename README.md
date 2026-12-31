@@ -24,10 +24,10 @@ Set `BLOOD=/absolute/path/to/blood` when the compiler is outside `PATH`. Press E
 ## How it works
 
 1. The Blood host launches Blood Browser and opens the frontend over a private Chrome DevTools Protocol pipe. It requests a PNG frame and draws it into an X11 window. The native C bindings handle the pipe, PNG decoding, and window operations.
-2. The host forwards left mouse clicks, printable ASCII text and vertical wheel steps of 48 CSS pixels. After a release, text insertion or wheel step, it captures a frame and applies pending title changes. Frontends can call `window.desktop?.setTitle("My app")` from the entry page. The bridge caps titles at 80 characters and rejects control characters.
+2. The host forwards left mouse clicks, key presses and releases, and vertical wheel steps of 48 CSS pixels. It captures a new frame after input and resizing and applies pending title changes. Frontends can call `window.desktop?.setTitle("My app")` from the entry page. The bridge caps titles at 80 characters and rejects control characters.
 3. `redframe build` stages a copy of the frontend and runtime beside the requested output directory and publishes it with a no-replace rename. A failed copy leaves the destination available for retry.
 
-The first version targets trusted local bundles, a fixed 960 × 600 viewport, and interfaces that repaint in response to input. Text insertion uses the renderer’s text API. Keyboard shortcuts, editing keys, input methods, resizing and continuous animation are still unsupported. The private pipe lets Redframe reuse the published renderer without modifying it. PNG encoding, decoding, and copying cost time on every repaint. An embedded renderer with direct access to pixel buffers would remove those copies and require a renderer integration API. Blood Browser determines which web APIs and layout features work.
+The first version targets trusted local bundles and interfaces that repaint in response to input. Text entry supports printable ASCII. Input method editors and continuous animation are still unsupported. The private pipe lets Redframe reuse the published renderer without modifying it. PNG encoding, decoding, and copying cost time on every repaint. An embedded renderer with direct access to pixel buffers would remove those copies and require a renderer integration API. Blood Browser determines which web APIs and layout features work.
 
 ## Local assets
 
@@ -38,6 +38,14 @@ Use a directory of built, public frontend assets. Redframe handles GET and HEAD,
 Run `npm run test:assets` after building. The test requires `xvfb`, `xauth`, `xdotool`, `tar` and DejaVu Sans from `fonts-dejavu-core`. Set `TEST_FONT` to an alternate TrueType font path if needed. It exercises development mode and a freshly extracted package after removing the original files. It also checks that an inline script stays blocked and that delayed fetches receive responses while the window is idle.
 
 On Linux hosts that permit unprivileged user and network namespaces, use `unshare -Urn npm run test:assets` to repeat the test with networking disabled.
+
+## Desktop input and resizing
+
+Redframe opens at 960 × 600. The window requests a minimum size of 240 × 160 and caps the viewport at 3840 × 2160 to bound frame allocations. Resizing changes the browser viewport and recreates the X11 image so the page can reflow. The PNG and protocol buffers retain capacity for the largest viewport used in the session.
+
+Use Tab and Shift+Tab to move focus. The host forwards editing and navigation keys and includes Shift, Ctrl, Alt and Super modifier flags in keyboard events. Pages can handle shortcuts through `keydown`. Escape closes the application.
+
+Run `npm run test:desktop` with `xvfb`, `xauth`, `xdotool` and `x11-apps` installed. The packaged [desktop fixture](tests/desktop/index.html) exercises text editing, focus order, Ctrl+A and a page-defined Ctrl+K shortcut. The test checks pixels before clicking the repositioned button at three window sizes, then closes the window and checks that the renderer exited.
 
 ## Typing and scrolling test
 
