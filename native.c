@@ -11,6 +11,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <sys/prctl.h>
+#include <sys/stat.h>
 #include <sys/wait.h>
 #include <unistd.h>
 
@@ -40,6 +41,15 @@ int32_t redframe_publish(const char *stage, const char *output) {
 }
 
 int32_t redframe_start(const char *path) {
+    const char *profile = getenv("REDFRAME_PROFILE");
+    if (profile) {
+        struct stat info;
+        if (profile[0] != '/' || lstat(profile, &info) != 0 || !S_ISDIR(info.st_mode) ||
+            info.st_uid != geteuid() || (info.st_mode & 0077) != 0) {
+            fprintf(stderr, "REDFRAME_PROFILE must be an absolute, private directory owned by you (mode 0700)\n");
+            return -1;
+        }
+    }
     int to_child[2], from_child[2];
     if (pipe2(to_child, O_CLOEXEC) < 0) return -1;
     if (pipe2(from_child, O_CLOEXEC) < 0) {
@@ -54,7 +64,9 @@ int32_t redframe_start(const char *path) {
         int read_end = fcntl(to_child[0], F_DUPFD_CLOEXEC, 5);
         int write_end = fcntl(from_child[1], F_DUPFD_CLOEXEC, 5);
         if (read_end < 0 || write_end < 0 || dup2(read_end, 3) < 0 || dup2(write_end, 4) < 0) _exit(126);
-        execl(path, path, "--remote-debugging-pipe", "--no-startup-window", NULL);
+        char *option = NULL;
+        if (profile && asprintf(&option, "--user-data-dir=%s", profile) < 0) _exit(126);
+        execl(path, path, "--remote-debugging-pipe", "--no-startup-window", option, NULL);
         perror(path);
         _exit(127);
     }
