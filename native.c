@@ -191,10 +191,24 @@ int32_t redframe_frame(const unsigned char *data, size_t length) {
     return 0;
 }
 
-enum InputKind { CLOSE, PRESS, RELEASE, TEXT, WHEEL };
+enum InputKind { CLOSE, PRESS, RELEASE, TEXT, WHEEL, BROWSER_MESSAGE };
 
 int32_t redframe_event(int32_t *x, int32_t *y, int32_t *value) {
     for (;;) {
+        // Lazy imports can request files while the desktop is idle.
+        if (!XPending(display)) {
+            if (head != tail) return BROWSER_MESSAGE;
+            struct pollfd sources[] = {
+                { .fd = ConnectionNumber(display), .events = POLLIN },
+                { .fd = output, .events = POLLIN },
+            };
+            if (poll(sources, 2, -1) < 0) {
+                if (errno == EINTR) continue;
+                return CLOSE;
+            }
+            if (sources[1].revents) return BROWSER_MESSAGE;
+            if (!XPending(display)) continue;
+        }
         XEvent event;
         XNextEvent(display, &event);
         if (event.type == Expose && event.xexpose.count == 0) paint();

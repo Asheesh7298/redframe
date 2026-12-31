@@ -5,6 +5,8 @@ const CLOSE: i32 = 0
 const PRESS: i32 = 1
 const TEXT: i32 = 3
 const WHEEL: i32 = 4
+const BROWSER_MESSAGE: i32 = 5
+const ORIGIN: str = "https://redframe.invalid/"
 
 extern service Native {
     fn publish(from: std.ffi.CStr, to: std.ffi.CStr) -> i32 = "redframe_publish"
@@ -25,34 +27,103 @@ fn require(ok: bool, message: str) fails { RedframeError } {
 }
 
 struct Browser {
+    root: str,
     id: u64,
     session: str,
     response: Vec<u8>,
 }
 
-fn request(mut browser: Browser, method: str, params: str) -> std.json.Cursor from browser
-    needs { Native } fails { RedframeError, std.json.Bad } {
+fn send(mut browser: Browser, method: str, params: str) needs { Native } fails { RedframeError } {
     browser.id += 1
     let session = if browser.session == "" { "" } else {
         ",\"sessionId\":${std.json.encode(browser.session)}"
     }
     let message = "{\"id\":${browser.id},\"method\":${std.json.encode(method)},\"params\":${params}${session}}"
     require(Native.send(std.bytes.of_str(message).view_of()) == 0, "Could not send ${method} to Blood Browser")?
+}
+
+// Strip the query before decoding so filenames can contain a literal question mark.
+fn asset_path(url: str) -> str fails { std.Malformed, std.NotFound } {
+    let relative = url.strip_prefix(ORIGIN)?
+    let encoded = try { std.text.split_once(relative, "?")?.before.clone() } catch { _ => relative.clone() }
+    if encoded == "" { return "index.html" }
+    let path = std.text.from_utf8(std.enc.percent_decode_bytes(encoded)?)?
+    for part in std.text.split(path, "/") {
+        if part == "" || part == "." || part == ".." { fail std.NotFound {} }
+    }
+    path
+}
+
+fn load_asset(root: str, path: str) -> Vec<u8>
+    needs { std.sys.Fs } fails { std.sys.IoError, std.NotFound } {
+    let file = "${root}/${path}"
+    if std.sys.Fs.resolve(file)? != file || std.sys.Fs.stat(file)?.kind != .File {
+        fail std.NotFound {}
+    }
+    std.sys.Fs.read(file)?
+}
+
+fn fulfill(mut browser: Browser, token: str, url: str, verb: str)
+    needs { Native, std.sys.Fs, std.sys.Stdio } fails { RedframeError } {
+    let path = asset_path(url) ?? ""
+    let request_id = std.json.encode(token)
+    let bytes = try {
+        if path == "" || (verb != "GET" && verb != "HEAD") { fail std.NotFound {} }
+        load_asset(browser.root, path)?
+    } catch {
+        _ => {
+            std.sys.Stdio.eprintln("Redframe: unavailable packaged asset ${std.json.encode(url)}")
+            send(mut browser, "Fetch.fulfillRequest", "{\"requestId\":${request_id},\"responseCode\":404,\"body\":\"\"}")?
+            return
+        },
+    }
+    let mime = match std.mime.from_path(path) {
+        .Some(value) => value.clone(),
+        .None => "application/octet-stream",
+    }
+    let body = if verb == "HEAD" { "" } else { std.enc.base64_str(bytes.view_of(), .Standard) }
+    let headers = "[{\"name\":\"Content-Type\",\"value\":${std.json.encode(mime)}}]"
+    send(mut browser, "Fetch.fulfillRequest",
+        "{\"requestId\":${request_id},\"responseCode\":200,\"responseHeaders\":${headers},\"body\":\"${body}\"}")?
+}
+
+// Fetch events can arrive before the original navigation reply. Answer them
+// without starting another receive loop that could consume that reply.
+fn receive(mut browser: Browser) -> u64
+    needs { Native, std.sys.Fs, std.sys.Stdio } fails { RedframeError, std.json.Bad } {
+    let length = Native.recv(mut browser.response[..])
+    require(length > 0, "Blood Browser stopped responding")?
+    let response = std.json.Cursor.new(browser.response[0..length.to_u64()])
+    let error = try { response.field("error")?.field("message")?.as_str()? } catch { _ => "" }
+    require(error == "", "Blood Browser: ${error}")?
+    let method = try { response.field("method")?.as_str()? } catch { _ => "" }
+    if method == "Fetch.requestPaused" {
+        let params = response.field("params")?
+        let token = params.field("requestId")?.as_str()?
+        let resource = params.field("request")?
+        let url = resource.field("url")?.as_str()?
+        let verb = resource.field("method")?.as_str()?
+        fulfill(mut browser, token, url, verb)?
+        return 0
+    }
+    length.to_u64()
+}
+
+fn request(mut browser: Browser, method: str, params: str) -> std.json.Cursor from browser
+    needs { Native, std.sys.Fs, std.sys.Stdio } fails { RedframeError, std.json.Bad } {
+    send(mut browser, method, params)?
+    let expected = browser.id
     loop {
-        let length = Native.recv(mut browser.response[..])
-        require(length > 0, "Blood Browser did not answer ${method}")?
-        let response = std.json.Cursor.new(browser.response[0..length.to_u64()])
+        let length = receive(mut browser)?
+        if length == 0 { continue }
+        let response = std.json.Cursor.new(browser.response[0..length])
         let id = try { response.field("id")?.as_u64()? } catch { _ => 0 }
-        if id == browser.id {
-            let error = try { response.field("error")?.field("message")?.as_str()? } catch { _ => "" }
-            require(error == "", "${method}: ${error}")?
-            return response.field("result")?
-        }
+        if id == expected { return response.field("result")? }
     }
 }
 
 fn evaluate(mut browser: Browser, expression: str) -> str
-    needs { Native } fails { RedframeError, std.json.Bad } {
+    needs { Native, std.sys.Fs, std.sys.Stdio } fails { RedframeError, std.json.Bad } {
     let response = request(mut browser, "Runtime.evaluate",
         "{\"expression\":${std.json.encode(expression)},\"returnByValue\":true,\"awaitPromise\":true}")?
     let error = try { response.field("exceptionDetails")?.field("text")?.as_str()? } catch { _ => "" }
@@ -61,41 +132,26 @@ fn evaluate(mut browser: Browser, expression: str) -> str
 }
 
 fn draw(mut browser: Browser, mut pixels: Vec<u8>)
-    needs { Native } fails { RedframeError, std.json.Bad, std.Malformed } {
+    needs { Native, std.sys.Fs, std.sys.Stdio } fails { RedframeError, std.json.Bad, std.Malformed } {
     let image = request(mut browser, "Page.captureScreenshot", "{\"format\":\"png\"}")?
     let data = image.field("data")?.as_str()?
     let length = std.enc.base64_decode_into(std.bytes.of_str(data).view_of(), .Standard, mut pixels[..])?
     require(Native.frame(pixels[0..length]) == 0, "Could not paint the Blood Browser frame")?
 }
 
-fn local_url(path: str) -> str {
-    let url = "file://"
-    let hex = "0123456789ABCDEF"
-    for byte in std.bytes.of_str(path) {
-        if (byte >= 65 && byte <= 90) || (byte >= 97 && byte <= 122) ||
-            (byte >= 48 && byte <= 57) || byte == 45 || byte == 46 ||
-            byte == 47 || byte == 95 || byte == 126 {
-            url.push(std.text.from_utf8([byte]) ?? "")
-        } else {
-            url.push("%")
-            url.push(std.text.from_utf8([hex.byte((byte >> 4).to_u64()), hex.byte((byte & 15).to_u64())]) ?? "")
-        }
-    }
-    url
-}
-
 fn launch(renderer: str, root: str)
-    needs { Native, std.sys.Clock, std.sys.Stdio, std.mem.Arena }
+    needs { Native, std.sys.Fs, std.sys.Clock, std.sys.Stdio, std.mem.Arena }
     fails { RedframeError, std.json.Bad, std.Malformed, std.sys.IoError } {
     require(Native.start(std.ffi.CStr.from_str(renderer)?) == 0, "Could not start Blood Browser")?
-    let browser = Browser { id: 0, session: "", response: Vec.filled(4194304, 0u8) }
+    let browser = Browser { root: root.clone(), id: 0, session: "", response: Vec.filled(4194304, 0u8) }
     let target = request(mut browser, "Target.createTarget", "{\"url\":\"about:blank\"}")?
         .field("targetId")?.as_str()?
     browser.session = request(mut browser, "Target.attachToTarget",
         "{\"targetId\":${std.json.encode(target)},\"flatten\":true}")?.field("sessionId")?.as_str()?
     let _ = request(mut browser, "Emulation.setDeviceMetricsOverride",
         "{\"width\":960,\"height\":600,\"deviceScaleFactor\":1,\"mobile\":false}")?
-    let url = local_url("${root}/index.html")
+    let url = "${ORIGIN}index.html"
+    let _ = request(mut browser, "Fetch.enable", "{\"patterns\":[{\"urlPattern\":\"${ORIGIN}*\"}]}")?
     let init = "(() => { if (window !== window.top || location.href !== ${std.json.encode(url)}) return; let title = ''; Object.defineProperty(window, 'desktop', { value: Object.freeze({ setTitle(value) { if (typeof value === 'string' && value.length <= 80 && !/[\\x00-\\x1f\\x7f]/.test(value)) title = value; } }) }); Object.defineProperty(window, '__redframeTakeTitle', { value() { const value = title; title = ''; return value; } }); })();"
     let _ = request(mut browser, "Page.addScriptToEvaluateOnNewDocument", "{\"source\":${std.json.encode(init)}}")?
     let navigation = request(mut browser, "Page.navigate", "{\"url\":${std.json.encode(url)}}")?
@@ -124,6 +180,10 @@ fn launch(renderer: str, root: str)
         let value: i32 = 0
         let kind = Native.event(mut x, mut y, mut value)
         if kind == CLOSE { break }
+        if kind == BROWSER_MESSAGE {
+            let _ = receive(mut browser)?
+            continue
+        }
         if kind == TEXT {
             let text = std.text.from_utf8([value.to_u8()])?
             let _ = request(mut browser, "Input.insertText", "{\"text\":${std.json.encode(text)}}")?
