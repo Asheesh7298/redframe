@@ -1,0 +1,32 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <title>Desktop test</title>
+  <style>
+    body { margin: 0; }
+    textarea, input { display: block; width: 200px; height: 60px; }
+    button { position: fixed; bottom: 0; right: 0; width: 100px; height: 80px; background: #008866; }
+  </style>
+</head>
+<body>
+  <textarea id="editor"></textarea>
+  <input id="search">
+  <button>Size</button>
+  <script>
+    const editor = document.querySelector("textarea");
+    const search = document.querySelector("input");
+    const report = () => window.desktop.setTitle(
+      document.activeElement.id + ":" + editor.value.replaceAll("\n", "|") + ":" + search.value
+    );
+    document.addEventListener("keydown", event => {
+      if (event.ctrlKey && event.key === "k") {
+        event.preventDefault();
+        search.focus();
+      }
+    });
+    document.addEventListener("keyup", report);
+    document.querySelector("button").onclick = () => window.desktop.setTitle(innerWidth + "x" + innerHeight);
+  </script>
+</body>
+</html>
