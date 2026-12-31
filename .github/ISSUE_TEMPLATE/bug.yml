@@ -1,0 +1,49 @@
+name: Redframe bug report
+description: Report a problem with the Linux runtime or Notes preview.
+title: "[Bug] "
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Reports are public. Use sample data and remove personal paths, tokens and private notes from logs and screenshots.
+  - type: dropdown
+    id: component
+    attributes:
+      label: Where did the problem occur?
+      options:
+        - Download or extraction
+        - Notes
+        - redframe dev
+        - redframe build
+        - Packaged app
+        - Other
+    validations:
+      required: true
+  - type: textarea
+    id: environment
+    attributes:
+      label: Release and environment
+      description: Include the archive name or commit, Linux distribution, CPU and display session.
+      placeholder: redframe-notes-0.1.0-linux-x64.tar.gz, Ubuntu 26.04, Intel Core i5-13450HX, XWayland
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to reproduce
+      description: Include the command you ran, actions you took and how often it happens.
+    validations:
+      required: true
+  - type: textarea
+    id: expected
+    attributes:
+      label: What did you expect?
+    validations:
+      required: true
+  - type: textarea
+    id: actual
+    attributes:
+      label: What happened?
+      description: Include relevant terminal errors or a screenshot if available.
+    validations:
+      required: true
