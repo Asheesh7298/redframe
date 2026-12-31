@@ -19,7 +19,7 @@ redframe build ./dist/web ./dist/demo-app
 ./dist/demo-app/redframe
 ```
 
-Set `BLOOD=/absolute/path/to/blood` when the compiler is outside `PATH`. Press Escape to close the demo. Supply your frontend directory in place of `./dist/web`. It must contain `index.html` with relative references to local assets. Use the build output of your frontend tooling. The packaged directory includes the runtime, renderer, assets, and distribution notices. Keep them together when moving or archiving it. Omitting the output path creates `redframe-app` in your working directory.
+Set `BLOOD=/absolute/path/to/blood` when the compiler is outside `PATH`. Press Escape to close the demo. Supply your frontend directory in place of `./dist/web`. It must contain `index.html` with relative or root-relative references to local assets. Use the build output of your frontend tooling. The packaged directory includes the runtime, renderer, assets, and distribution notices. Keep them together when moving or archiving it. Omitting the output path creates `redframe-app` in your working directory.
 
 ## How it works
 
@@ -27,7 +27,17 @@ Set `BLOOD=/absolute/path/to/blood` when the compiler is outside `PATH`. Press E
 2. The host forwards left mouse clicks, printable ASCII text and vertical wheel steps of 48 CSS pixels. After a release, text insertion or wheel step, it captures a frame and applies pending title changes. Frontends can call `window.desktop?.setTitle("My app")` from the entry page. The bridge caps titles at 80 characters and rejects control characters.
 3. `redframe build` stages a copy of the frontend and runtime beside the requested output directory and publishes it with a no-replace rename. A failed copy leaves the destination available for retry.
 
-The first version targets trusted local bundles, a fixed 960 × 600 viewport, and interfaces that repaint in response to input. Text insertion uses the renderer’s text API. Keyboard shortcuts, editing keys, input methods, resizing and continuous animation are still unsupported. Bundles that rely on Content Security Policy directives such as `script-src 'self'` can fail to load local assets under `file://`. The private pipe lets Redframe reuse the published renderer without modifying it. PNG encoding, decoding, and copying cost time on every repaint. An embedded renderer with direct access to pixel buffers would remove those copies and require a renderer integration API. Blood Browser determines which web APIs and layout features work.
+The first version targets trusted local bundles, a fixed 960 × 600 viewport, and interfaces that repaint in response to input. Text insertion uses the renderer’s text API. Keyboard shortcuts, editing keys, input methods, resizing and continuous animation are still unsupported. The private pipe lets Redframe reuse the published renderer without modifying it. PNG encoding, decoding, and copying cost time on every repaint. An embedded renderer with direct access to pixel buffers would remove those copies and require a renderer integration API. Blood Browser determines which web APIs and layout features work.
+
+## Local assets
+
+Development and packaged windows open `https://redframe.invalid/index.html`. This is a virtual origin inside Blood Browser. Redframe intercepts requests for that origin through the private browser pipe and reads the corresponding files from the frontend directory. The runtime opens no listening port. JavaScript modules, styles, fonts and images share one origin, so the frontend can keep its existing `'self'` content security policy.
+
+Use a directory of built, public frontend assets. Redframe handles GET and HEAD, strips the query before decoding the path, and chooses a media type from the file extension. Missing files, paths containing parent segments after decoding, and symbolic links return 404 and produce a diagnostic on standard error. Redframe buffers each asset in memory. External services still require network access.
+
+Run `npm run test:assets` after building. The test requires `xvfb`, `xauth`, `xdotool`, `tar` and DejaVu Sans from `fonts-dejavu-core`. Set `TEST_FONT` to an alternate TrueType font path if needed. It exercises development mode and a freshly extracted package after removing the original files. It also checks that an inline script stays blocked and that delayed fetches receive responses while the window is idle.
+
+On Linux hosts that permit unprivileged user and network namespaces, use `unshare -Urn npm run test:assets` to repeat the test with networking disabled.
 
 ## Typing and scrolling test
 
