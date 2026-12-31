@@ -26,6 +26,7 @@ function measure(id: string, rate: number, keys: string, previousRow: number) {
   const latencies: number[] = [];
   let previous = 0;
   let visibleUpdates = 0;
+  let updatesDuringInput = 0;
   for (const line of log.trim().split("\n")) {
     const [kind, timestamp, first, second] = line.split(" ");
     const time = Number(timestamp);
@@ -43,11 +44,12 @@ function measure(id: string, rate: number, keys: string, previousRow: number) {
     else assert.equal(length, text.length);
     const progress = typing ? length : (row - previousRow) * step;
     if (!sent.length) {
-      assert.equal(progress, 0, "Incorrect starting state");
+      assert(progress === 0, "Incorrect starting state");
       continue;
     }
     assert(progress > previous && progress <= sent.length, `Unexpected position: ${line}`);
     visibleUpdates++;
+    if (sent.length < keys.length) updatesDuringInput++;
     // A newer visible state also confirms every earlier input in the same batch.
     while (previous < progress) {
       latencies.push(time - sent[previous]!);
@@ -56,11 +58,13 @@ function measure(id: string, rate: number, keys: string, previousRow: number) {
   }
   assert.equal(sent.length, keys.length);
   assert.equal(previous, keys.length, `Only ${previous}/${keys.length} inputs reached the window at ${rate} Hz`);
+  assert(updatesDuringInput > 0, "The window stayed stale throughout input");
   const sorted = [...latencies].sort((a, b) => a - b);
   const round = (ms: number) => Number(ms.toFixed(2));
   const percentile = (fraction: number) => round(sorted[Math.ceil(fraction * sorted.length) - 1]!);
   return {
-    rate, inputs: sent.length, visibleUpdates,
+    rate, inputs: sent.length, visibleUpdates, updatesDuringInput,
+    overInterval: latencies.filter(ms => ms > 1000 / rate).length,
     p50Ms: percentile(0.50), p95Ms: percentile(0.95), maxMs: percentile(1),
     elapsedInputMs: round(sent.at(-1)! - sent[0]!),
   };
