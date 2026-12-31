@@ -84,6 +84,20 @@ Each cell shows the range of 95th-percentile input latencies across three runs a
 
 All 146 states appeared in each run. The current renderer is usable for this fixture. At 60 events per second, some updates took longer than the 16.7 ms between events. Heavier pages and sustained animation need separate measurements.
 
+## Verify Linux release archives
+
+After `npm ci`, run `npm run verify:release` on Linux x86-64. Install the build and test dependencies above, GNU tar, gzip, coreutils and util-linux. The host must allow `unshare -Ucn` to isolate networking while keeping the current user ID. The build downloads the pinned renderer. The desktop, rendering and extracted archive tests then run offline under Xvfb.
+
+The verifier checks the file list, nonempty notices and executable permissions before and after extraction. It runs the extracted CLI in development and build modes and exercises Notes across four launches. Each app gets a temporary home directory and a search path containing only `mkdir` and `dirname`. These checks still use the host's shared libraries and fonts.
+
+A successful run puts the versioned runtime and Notes archives and `SHA256SUMS` in `dist/release`. Check both downloads together with the following command.
+
+```sh
+(cd dist/release && sha256sum --check SHA256SUMS)
+```
+
+Checksums detect corruption. The archives are unsigned. A failed test leaves earlier verified packages in place, so check the command's exit status before distributing files.
+
 ## Benchmark
 
 Install `xvfb`, `xauth`, `xdotool`, and `x11-apps` (for `xwd`). Build both runtimes from the same frontend bundle. The benchmark reads the package from `dist/redframe-app`. Archive or rename an earlier package at that path before building a fresh one.
