@@ -24,10 +24,30 @@ Set `BLOOD=/absolute/path/to/blood` when the compiler is outside `PATH`. Press E
 ## How it works
 
 1. The Blood host launches Blood Browser and opens the frontend over a private Chrome DevTools Protocol pipe. It requests a PNG frame and draws it into an X11 window. The native C bindings handle the pipe, PNG decoding, and window operations.
-2. The host forwards left mouse presses and releases to the renderer. On release, it captures another frame and applies a pending title update. Frontends can call `window.desktop?.setTitle("My app")` from the entry page. The bridge caps titles at 80 characters and rejects control characters.
+2. The host forwards left mouse clicks, printable ASCII text and vertical wheel steps of 48 CSS pixels. After a release, text insertion or wheel step, it captures a frame and applies pending title changes. Frontends can call `window.desktop?.setTitle("My app")` from the entry page. The bridge caps titles at 80 characters and rejects control characters.
 3. `redframe build` stages a copy of the frontend and runtime beside the requested output directory and publishes it with a no-replace rename. A failed copy leaves the destination available for retry.
 
-The first version targets trusted local bundles, a fixed 960 × 600 viewport, and interfaces that repaint after a click. It has no continuous animation, scrolling, text input, accessibility tree integration, or hot reload. Bundles that rely on Content Security Policy directives such as `script-src 'self'` can fail to load local assets under `file://`. The private pipe lets Redframe reuse the published renderer without modifying it. PNG encoding, decoding, and copying cost time on every repaint. An embedded renderer with direct access to pixel buffers would remove those copies and require a renderer integration API. Blood Browser determines which web APIs and layout features work.
+The first version targets trusted local bundles, a fixed 960 × 600 viewport, and interfaces that repaint in response to input. Text insertion uses the renderer’s text API. Keyboard shortcuts, editing keys, input methods, resizing and continuous animation are still unsupported. Bundles that rely on Content Security Policy directives such as `script-src 'self'` can fail to load local assets under `file://`. The private pipe lets Redframe reuse the published renderer without modifying it. PNG encoding, decoding, and copying cost time on every repaint. An embedded renderer with direct access to pixel buffers would remove those copies and require a renderer integration API. Blood Browser determines which web APIs and layout features work.
+
+## Typing and scrolling test
+
+After building Redframe, install `xvfb`, `xauth` and `xdotool`. Run `npm run test:rendering` to package the [standalone fixture](tests/rendering/index.html) and run it on a 24-bit virtual X11 display. The test compiles a small X11 helper with `cc` or `$CC`.
+
+The helper sends synthetic events at a fixed cadence and samples two pixels about once per millisecond. One encodes the length of the correctly typed alphabet prefix. The other identifies the first visible row in a 200-row list. Latency runs from sending an event until the X server returns pixels reflecting it. Physical display refresh and keyboard hardware delays fall outside this measurement.
+
+The test checks progress during input, the final state in each direction and clean shutdown. The JSON output counts distinct visible updates and reports how many inputs took longer than one event interval (`overInterval`). If a frame covers several inputs, each receives the timestamp of that first observed frame.
+
+### Results on Ubuntu 26.04 with an Intel Core i5-13450HX
+
+Each cell shows the range of 95th-percentile input latencies across three runs at 960 × 600. The baseline already included text and wheel forwarding. The optimized path lets libpng write into the X11 image directly when the pixel layout matches. Other layouts use per-pixel conversion.
+
+| Input | Per-pixel conversion | Direct decode |
+| --- | ---: | ---: |
+| 26 letters at 10/s | 22.7–24.7 ms | 16.8–22.4 ms |
+| 60 downward steps at 30/s | 20.8–25.5 ms | 16.8–19.0 ms |
+| 60 upward steps at 60/s | 29.0–145.7 ms | 16.7–18.0 ms |
+
+All 146 states appeared in each run. The current renderer is usable for this fixture. At 60 events per second, some updates took longer than the 16.7 ms between events. Heavier pages and sustained animation need separate measurements.
 
 ## Benchmark
 
@@ -45,7 +65,7 @@ Every sample checks that Month and Week change the rendered window pixels and na
 
 ### Measured result
 
-Seven fresh-process launches per runtime on Ubuntu 26.04 x86-64, Intel Core i5-13450HX, using Xvfb at 1280 × 800 × 24. Redframe used Blood Browser 0.1.13. The baseline used Electron 45.8.2.
+The initial [Ledger benchmark](https://github.com/Asheesh7298/redframe/tree/22348a4) used seven fresh-process launches per runtime on Ubuntu 26.04 x86-64, Intel Core i5-13450HX, using Xvfb at 1280 × 800 × 24. Redframe used Blood Browser 0.1.13. The baseline used Electron 45.8.2.
 
 | Metric | Redframe | Electron |
 | --- | ---: | ---: |
