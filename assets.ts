@@ -4,12 +4,15 @@ import { once } from "node:events";
 import { cp, mkdir, mkdtemp, readFile, rm, symlink, writeFile } from "node:fs/promises";
 import { stripTypeScriptTypes } from "node:module";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { join, resolve } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
+import { appEnvironment } from "./test-environment.ts";
+import { xdo } from "./x11-test.ts";
 
-const runtime = join(import.meta.dirname, "dist/runtime/redframe");
+const runtime = resolve(process.argv[2] ?? "dist/runtime", "redframe");
 const fixture = join(import.meta.dirname, "tests/assets");
 const scratch = await mkdtemp(join(tmpdir(), "redframe-assets-"));
+const env = appEnvironment(scratch);
 const source = join(scratch, "source");
 const destination = join(scratch, "extract here");
 const app = join(destination, "package");
@@ -31,7 +34,7 @@ async function prepare() {
   await symlink("../private.txt", join(source, "outside.txt"));
   await check(runtime, ["dev", source]);
   await rm(join(source, "outside.txt"));
-  execFileSync(runtime, ["build", source, join(scratch, "package")], { timeout: 10000 });
+  execFileSync(runtime, ["build", source, join(scratch, "package")], { env, cwd: scratch, timeout: 10000 });
   execFileSync("tar", ["-czf", "package.tar.gz", "package"], { cwd: scratch });
   await mkdir(destination);
   execFileSync("tar", ["-xzf", "package.tar.gz", "-C", destination], { cwd: scratch });
@@ -42,12 +45,8 @@ async function prepare() {
   await symlink("../private.txt", join(app, "app/outside.txt"));
 }
 
-function xdo(...args: string[]) {
-  return execFileSync("xdotool", args, { encoding: "utf8", timeout: 5000 }).trim();
-}
-
 async function check(program: string, args: string[]) {
-  const child = spawn(program, args, { cwd: scratch, stdio: ["ignore", "ignore", "pipe"] });
+  const child = spawn(program, args, { env, cwd: scratch, stdio: ["ignore", "ignore", "pipe"] });
   let diagnostics = "";
   child.stderr.on("data", data => { diagnostics += data; });
   try {

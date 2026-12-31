@@ -3,15 +3,18 @@ import { spawn, spawnSync } from "node:child_process";
 import { once } from "node:events";
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { join, resolve } from "node:path";
 import { expectTitle, xdo } from "./x11-test.ts";
+import { appEnvironment } from "./test-environment.ts";
 
+const app = resolve(process.argv[2] ?? "dist/notes");
 const scratch = mkdtempSync(join(tmpdir(), "redframe notes-"));
+const env = appEnvironment(scratch);
 const storage = join(scratch, "redframe-notes", "blood-storage.json");
 
 async function launch(initial: string, exercise: (id: string) => Promise<void>) {
-  const child = spawn("dist/notes/notes", [], {
-    env: { ...process.env, XDG_DATA_HOME: scratch }, stdio: "inherit",
+  const child = spawn(join(app, "notes"), [], {
+    cwd: scratch, env: { ...env, XDG_DATA_HOME: scratch }, stdio: "inherit",
   });
   try {
     assert(child.pid);
@@ -32,8 +35,8 @@ function click(id: string, x: number, y: number) {
 }
 
 try {
-  const invalid = spawnSync("dist/runtime/redframe", ["dev", "dist/notes-web"], {
-    env: { ...process.env, REDFRAME_PROFILE: "relative" }, encoding: "utf8", timeout: 5000,
+  const invalid = spawnSync(join(app, "runtime/redframe"), [], {
+    env: { ...env, REDFRAME_PROFILE: "relative" }, encoding: "utf8", timeout: 5000,
   });
   assert.equal(invalid.status, 1);
   assert.match(invalid.stderr, /REDFRAME_PROFILE/);
