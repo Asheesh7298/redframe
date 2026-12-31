@@ -148,33 +148,43 @@ int32_t redframe_frame(const unsigned char *data, size_t length) {
         png_image_free(&png);
         return -1;
     }
-    png.format = PNG_FORMAT_RGB;
-    unsigned char *pixels = malloc(PNG_IMAGE_SIZE(png));
-    if (!pixels || !png_image_finish_read(&png, NULL, pixels, 0, NULL)) {
-        free(pixels);
-        png_image_free(&png);
-        return -1;
-    }
-    png_image_free(&png);
     if (!frame) {
         int screen = DefaultScreen(display);
         frame = XCreateImage(display, DefaultVisual(display, screen), DefaultDepth(display, screen),
                              ZPixmap, 0, NULL, (unsigned)width, (unsigned)height, 32, 0);
         if (frame) frame->data = calloc((size_t)frame->bytes_per_line, (size_t)height);
         if (!frame || !frame->data) {
-            free(pixels);
+            png_image_free(&png);
             return -1;
         }
     }
-    const unsigned char *pixel = pixels;
-    for (int y = 0; y < height; ++y) {
-        for (int x = 0; x < width; ++x, pixel += 3) {
-            XPutPixel(frame, x, y, color(pixel[0], frame->red_mask) |
-                                   color(pixel[1], frame->green_mask) |
-                                   color(pixel[2], frame->blue_mask));
+    // XRGB8888 on little-endian X11 has the same byte layout as libpng's BGRA.
+    if (frame->depth == 24 && frame->bits_per_pixel == 32 && frame->byte_order == LSBFirst &&
+        frame->red_mask == 0xff0000 && frame->green_mask == 0xff00 && frame->blue_mask == 0xff) {
+        png.format = PNG_FORMAT_BGRA;
+        if (!png_image_finish_read(&png, NULL, frame->data, frame->bytes_per_line, NULL)) {
+            png_image_free(&png);
+            return -1;
         }
+    } else {
+        png.format = PNG_FORMAT_RGB;
+        unsigned char *pixels = malloc(PNG_IMAGE_SIZE(png));
+        if (!pixels || !png_image_finish_read(&png, NULL, pixels, 0, NULL)) {
+            free(pixels);
+            png_image_free(&png);
+            return -1;
+        }
+        const unsigned char *pixel = pixels;
+        for (int y = 0; y < height; ++y) {
+            for (int x = 0; x < width; ++x, pixel += 3) {
+                XPutPixel(frame, x, y, color(pixel[0], frame->red_mask) |
+                                       color(pixel[1], frame->green_mask) |
+                                       color(pixel[2], frame->blue_mask));
+            }
+        }
+        free(pixels);
     }
-    free(pixels);
+    png_image_free(&png);
     XMapWindow(display, window);
     paint();
     XSync(display, False);
