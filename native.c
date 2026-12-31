@@ -110,8 +110,8 @@ int32_t redframe_open(int32_t w, int32_t h) {
     height = h;
     int screen = DefaultScreen(display);
     window = XCreateSimpleWindow(display, RootWindow(display, screen), 0, 0, w, h, 0, 0, 0);
-    XSizeHints limits = { .flags = PMinSize | PMaxSize, .min_width = w, .max_width = w,
-                         .min_height = h, .max_height = h };
+    XSizeHints limits = { .flags = PMinSize | PMaxSize, .min_width = 240, .max_width = 3840,
+                         .min_height = 160, .max_height = 2160 };
     XSetWMNormalHints(display, window, &limits);
     unsigned long pid = (unsigned long)getpid();
     Atom property = XInternAtom(display, "_NET_WM_PID", False);
@@ -119,7 +119,7 @@ int32_t redframe_open(int32_t w, int32_t h) {
     XChangeProperty(display, window, property, cardinal, 32, PropModeReplace, (unsigned char *)&pid, 1);
     close_message = XInternAtom(display, "WM_DELETE_WINDOW", False);
     XSetWMProtocols(display, window, &close_message, 1);
-    XSelectInput(display, window, ExposureMask | ButtonPressMask | ButtonReleaseMask | KeyPressMask | StructureNotifyMask);
+    XSelectInput(display, window, ExposureMask | ButtonPressMask | ButtonReleaseMask | KeyPressMask | KeyReleaseMask | StructureNotifyMask);
     return 0;
 }
 
@@ -191,9 +191,47 @@ int32_t redframe_frame(const unsigned char *data, size_t length) {
     return 0;
 }
 
-enum InputKind { CLOSE, PRESS, RELEASE, TEXT, WHEEL, BROWSER_MESSAGE };
+enum InputKind { CLOSE, PRESS, RELEASE, KEY_DOWN, WHEEL, BROWSER_MESSAGE, KEY_UP, RESIZE };
 
-int32_t redframe_event(int32_t *x, int32_t *y, int32_t *value) {
+struct Input {
+    int32_t x, y, delta, modifiers, key, character;
+};
+
+static int virtual_key(KeySym symbol) {
+    switch (symbol) {
+        case XK_BackSpace: return 8;
+        case XK_Tab: case XK_ISO_Left_Tab: return 9;
+        case XK_Return: case XK_KP_Enter: return 13;
+        case XK_Page_Up: return 33;
+        case XK_Page_Down: return 34;
+        case XK_End: return 35;
+        case XK_Home: return 36;
+        case XK_Left: return 37;
+        case XK_Up: return 38;
+        case XK_Right: return 39;
+        case XK_Down: return 40;
+        case XK_Delete: return 46;
+        default:
+            if (symbol >= XK_a && symbol <= XK_z) return (int)(symbol - XK_a + 'A');
+            if ((symbol >= XK_0 && symbol <= XK_9) || symbol == XK_space) return (int)symbol;
+            return 0;
+    }
+}
+
+static int key_input(XKeyEvent event, struct Input *input_event) {
+    unsigned state = event.state;
+    input_event->modifiers = ((state & Mod1Mask) ? 1 : 0) | ((state & ControlMask) ? 2 : 0) |
+                             ((state & Mod4Mask) ? 4 : 0) | ((state & ShiftMask) ? 8 : 0);
+    input_event->key = virtual_key(XLookupKeysym(&event, 0));
+    // Look up the printable key even for Ctrl+letter. The host suppresses text for shortcuts.
+    event.state &= ~(ControlMask | Mod1Mask | Mod4Mask);
+    char characters[8];
+    int count = XLookupString(&event, characters, sizeof characters, NULL, NULL);
+    if (count == 1 && characters[0] >= 32 && characters[0] <= 126) input_event->character = characters[0];
+    return input_event->key || input_event->character;
+}
+
+int32_t redframe_event(struct Input *out) {
     for (;;) {
         // Lazy imports can request files while the desktop is idle.
         if (!XPending(display)) {
@@ -214,22 +252,37 @@ int32_t redframe_event(int32_t *x, int32_t *y, int32_t *value) {
         if (event.type == Expose && event.xexpose.count == 0) paint();
         if (event.type == DestroyNotify ||
             (event.type == ClientMessage && (Atom)event.xclient.data.l[0] == close_message)) return CLOSE;
-        if (event.type == KeyPress) {
-            if (XLookupKeysym(&event.xkey, 0) == XK_Escape) return CLOSE;
-            if (event.xkey.state & (ControlMask | Mod1Mask | Mod4Mask)) continue;
-            char characters[8];
-            int count = XLookupString(&event.xkey, characters, sizeof characters, NULL, NULL);
-            if (count == 1 && characters[0] >= 32 && characters[0] <= 126) {
-                *value = characters[0];
-                return TEXT;
+        if (event.type == ConfigureNotify) {
+            // Collapse consecutive configurations without moving input across a resize.
+            while (XPending(display)) {
+                XEvent next;
+                XPeekEvent(display, &next);
+                if (next.type != ConfigureNotify) break;
+                XNextEvent(display, &event);
             }
+            int w = event.xconfigure.width, h = event.xconfigure.height;
+            if (w > 3840 || h > 2160) {
+                XResizeWindow(display, window, w > 3840 ? 3840 : w, h > 2160 ? 2160 : h);
+                continue;
+            }
+            if (w == width && h == height) continue;
+            if (frame) XDestroyImage(frame);
+            frame = NULL;
+            out->x = width = w;
+            out->y = height = h;
+            return RESIZE;
+        }
+        if (event.type == KeyPress || event.type == KeyRelease) {
+            if (event.type == KeyPress && XLookupKeysym(&event.xkey, 0) == XK_Escape) return CLOSE;
+            if (key_input(event.xkey, out)) return event.type == KeyPress ? KEY_DOWN : KEY_UP;
+            continue;
         }
         if (event.type != ButtonPress && event.type != ButtonRelease) continue;
-        *x = event.xbutton.x;
-        *y = event.xbutton.y;
+        out->x = event.xbutton.x;
+        out->y = event.xbutton.y;
         if (event.xbutton.button == Button1) return event.type == ButtonPress ? PRESS : RELEASE;
         if (event.type == ButtonPress && (event.xbutton.button == Button4 || event.xbutton.button == Button5)) {
-            *value = event.xbutton.button == Button4 ? -48 : 48;
+            out->delta = event.xbutton.button == Button4 ? -48 : 48;
             return WHEEL;
         }
     }

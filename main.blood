@@ -3,10 +3,17 @@ namespace redframe;
 // Matches InputKind in native.c.
 const CLOSE: i32 = 0
 const PRESS: i32 = 1
-const TEXT: i32 = 3
+const KEY_DOWN: i32 = 3
 const WHEEL: i32 = 4
 const BROWSER_MESSAGE: i32 = 5
+const KEY_UP: i32 = 6
+const RESIZE: i32 = 7
 const ORIGIN: str = "https://redframe.invalid/"
+
+@repr(C)
+struct Input {
+    x: i32 = 0, y: i32 = 0, delta: i32 = 0, modifiers: i32 = 0, key: i32 = 0, character: i32 = 0,
+}
 
 extern service Native {
     fn publish(from: std.ffi.CStr, to: std.ffi.CStr) -> i32 = "redframe_publish"
@@ -16,7 +23,7 @@ extern service Native {
     fn open(width: i32, height: i32) -> i32 = "redframe_open"
     fn title(title: std.ffi.CStr) = "redframe_title"
     fn frame(png: [u8]) -> i32 = "redframe_frame"
-    fn event(mut x: i32, mut y: i32, mut value: i32) -> i32 = "redframe_event"
+    fn event(mut input: Input) -> i32 = "redframe_event"
 }
 
 @derive(std.Show)
@@ -139,6 +146,30 @@ fn draw(mut browser: Browser, mut pixels: Vec<u8>)
     require(Native.frame(pixels[0..length]) == 0, "Could not paint the Blood Browser frame")?
 }
 
+fn viewport(mut browser: Browser, width: i32, height: i32)
+    needs { Native, std.sys.Fs, std.sys.Stdio } fails { RedframeError, std.json.Bad } {
+    let _ = request(mut browser, "Emulation.setDeviceMetricsOverride",
+        "{\"width\":${width},\"height\":${height},\"deviceScaleFactor\":1,\"mobile\":false}")?
+}
+
+fn dispatch_key(mut browser: Browser, input: Input, down: bool)
+    needs { Native, std.sys.Fs, std.sys.Stdio } fails { RedframeError, std.json.Bad, std.Malformed } {
+    let key = match input.key {
+        8 => "Backspace", 9 => "Tab", 13 => "Enter",
+        33 => "PageUp", 34 => "PageDown", 35 => "End", 36 => "Home",
+        37 => "ArrowLeft", 38 => "ArrowUp", 39 => "ArrowRight", 40 => "ArrowDown",
+        46 => "Delete",
+        _ => std.text.from_utf8([input.character.to_u8()])?,
+    }
+    let text = if !down || (input.modifiers & 7) != 0 { "" }
+        else if input.key == 13 { "\r" }
+        else if input.character != 0 { key.clone() }
+        else { "" }
+    let event = if down { "keyDown" } else { "keyUp" }
+    let params = "{\"type\":\"${event}\",\"key\":${std.json.encode(key)},\"text\":${std.json.encode(text)},\"modifiers\":${input.modifiers},\"windowsVirtualKeyCode\":${input.key}}"
+    let _ = request(mut browser, "Input.dispatchKeyEvent", params)?
+}
+
 fn launch(renderer: str, root: str)
     needs { Native, std.sys.Fs, std.sys.Clock, std.sys.Stdio, std.mem.Arena }
     fails { RedframeError, std.json.Bad, std.Malformed, std.sys.IoError } {
@@ -148,8 +179,7 @@ fn launch(renderer: str, root: str)
         .field("targetId")?.as_str()?
     browser.session = request(mut browser, "Target.attachToTarget",
         "{\"targetId\":${std.json.encode(target)},\"flatten\":true}")?.field("sessionId")?.as_str()?
-    let _ = request(mut browser, "Emulation.setDeviceMetricsOverride",
-        "{\"width\":960,\"height\":600,\"deviceScaleFactor\":1,\"mobile\":false}")?
+    viewport(mut browser, 960, 600)?
     let url = "${ORIGIN}index.html"
     let _ = request(mut browser, "Fetch.enable", "{\"patterns\":[{\"urlPattern\":\"${ORIGIN}*\"}]}")?
     let init = "(() => { if (window !== window.top || location.href !== ${std.json.encode(url)}) return; let title = ''; Object.defineProperty(window, 'desktop', { value: Object.freeze({ setTitle(value) { if (typeof value === 'string' && value.length <= 80 && !/[\\x00-\\x1f\\x7f]/.test(value)) title = value; } }) }); Object.defineProperty(window, '__redframeTakeTitle', { value() { const value = title; title = ''; return value; } }); })();"
@@ -175,21 +205,28 @@ fn launch(renderer: str, root: str)
     draw(mut browser, mut pixels)?
     std.sys.Stdio.write_out("REDFRAME_READY\n")?
     loop {
-        let x: i32 = 0
-        let y: i32 = 0
-        let value: i32 = 0
-        let kind = Native.event(mut x, mut y, mut value)
+        let input = Input {}
+        let kind = Native.event(mut input)
+        let x = input.x
+        let y = input.y
         if kind == CLOSE { break }
         if kind == BROWSER_MESSAGE {
             let _ = receive(mut browser)?
             continue
         }
-        if kind == TEXT {
-            let text = std.text.from_utf8([value.to_u8()])?
-            let _ = request(mut browser, "Input.insertText", "{\"text\":${std.json.encode(text)}}")?
+        if kind == RESIZE {
+            // Allow space for an incompressible RGBA image and its base64 envelope.
+            let capacity = x.to_u64() * y.to_u64() * 4 + 65536
+            if pixels.len() < capacity {
+                pixels = Vec.filled(capacity, 0u8)
+                browser.response = Vec.filled(capacity * 4 / 3 + 4096, 0u8)
+            }
+            viewport(mut browser, x, y)?
+        } else if kind == KEY_DOWN || kind == KEY_UP {
+            dispatch_key(mut browser, input, kind == KEY_DOWN)?
         } else if kind == WHEEL {
             let _ = request(mut browser, "Input.dispatchMouseEvent",
-                "{\"type\":\"mouseWheel\",\"x\":${x},\"y\":${y},\"deltaX\":0,\"deltaY\":${value}}")?
+                "{\"type\":\"mouseWheel\",\"x\":${x},\"y\":${y},\"deltaX\":0,\"deltaY\":${input.delta}}")?
         } else {
             let event = if kind == PRESS { "mousePressed" } else { "mouseReleased" }
             let _ = request(mut browser, "Input.dispatchMouseEvent",
