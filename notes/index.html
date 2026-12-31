@@ -1,0 +1,27 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'">
+  <title>Redframe Notes</title>
+  <link rel="stylesheet" href="./style.css">
+  <script type="module" src="./app.js"></script>
+</head>
+<body>
+  <aside>
+    <header><b>Notes</b><button id="new" title="Ctrl+N">+ New</button></header>
+    <input id="search" aria-label="Search notes" placeholder="Search notes    Ctrl+K">
+    <h2 id="count"></h2>
+    <nav aria-label="Notes"></nav>
+  </aside>
+  <main>
+    <header>
+      <span id="status" role="status"></span>
+      <button id="delete">Delete</button>
+    </header>
+    <input id="title" aria-label="Note title" placeholder="Untitled">
+    <textarea aria-label="Note body" placeholder="Start writing here..."></textarea>
+    <footer></footer>
+  </main>
+</body>
+</html>

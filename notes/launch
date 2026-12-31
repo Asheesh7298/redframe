@@ -1,0 +1,11 @@
+#!/bin/sh
+set -eu
+umask 077
+REDFRAME_PROFILE="${XDG_DATA_HOME:-$HOME/.local/share}/redframe-notes"
+case "$REDFRAME_PROFILE" in
+    /*) ;;
+    *) echo 'Notes needs an absolute data directory' >&2; exit 1 ;;
+esac
+mkdir -p "$REDFRAME_PROFILE"
+export REDFRAME_PROFILE
+exec "$(dirname "$0")/runtime/redframe"

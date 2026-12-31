@@ -14,7 +14,9 @@
     "benchmark": "node benchmark.ts",
     "test:rendering": "xvfb-run -a -s \"-screen 0 1280x800x24\" node rendering.ts",
     "test:assets": "xvfb-run -a node assets.ts",
-    "test:desktop": "xvfb-run -a -s \"-screen 0 1920x1080x24\" node desktop.ts"
+    "test:desktop": "xvfb-run -a -s \"-screen 0 1920x1080x24\" node desktop.ts",
+    "build:notes": "node build-notes.ts",
+    "test:notes": "npm run build:notes && xvfb-run -a node notes-test.ts"
   },
   "devDependencies": {
     "@types/node": "24.19.5",
