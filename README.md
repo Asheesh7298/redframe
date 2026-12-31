@@ -21,6 +21,23 @@ redframe build ./dist/web ./dist/demo-app
 
 Set `BLOOD=/absolute/path/to/blood` when the compiler is outside `PATH`. Press Escape to close the demo. Supply your frontend directory in place of `./dist/web`. It must contain `index.html` with relative or root-relative references to local assets. Use the build output of your frontend tooling. The packaged directory includes the runtime, renderer, assets, and distribution notices. Keep them together when moving or archiving it. Omitting the output path creates `redframe-app` in your working directory.
 
+## Try Notes offline
+
+After building Redframe, package and launch the [Notes demo](notes).
+
+```sh
+npm run build:notes
+./dist/notes/notes
+```
+
+Press Ctrl+N to create a note, type its title and press Tab to write the body. Ctrl+K focuses search. Search checks titles and bodies. Select a result to edit it. Deleting a note takes two clicks. Close and reopen Notes to check autosave.
+
+Keep the entire `dist/notes` directory together and launch it through `notes`. This shell launcher creates a private Blood Browser profile at `$XDG_DATA_HOME/redframe-notes` (default `~/.local/share/redframe-notes`). The TypeScript frontend saves the whole collection to local storage on every edit. Use small collections and avoid sensitive data. The files are unencrypted. If the saved notes value is malformed, the editor disables changes to preserve it.
+
+Launching the runtime directly uses temporary storage by default. To persist local storage and cookies for your own app, set `REDFRAME_PROFILE` to an absolute path to an existing directory you own with mode 0700. Use a separate profile for each trusted app because Redframe apps share a web origin.
+
+Run `npm run test:notes` with the desktop test dependencies below. It rebuilds the package and uses a temporary data directory to check editing, search, deletion, persistence and malformed data across four launches.
+
 ## How it works
 
 1. The Blood host launches Blood Browser and opens the frontend over a private Chrome DevTools Protocol pipe. It requests a PNG frame and draws it into an X11 window. The native C bindings handle the pipe, PNG decoding, and window operations.
