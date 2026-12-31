@@ -1,0 +1,3 @@
+@font-face { font-family: Sample; src: url("./sample.ttf") format("truetype"); }
+body { margin: 0; }
+button { width: 240px; height: 80px; font: 20px Sample; }
