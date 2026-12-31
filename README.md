@@ -4,6 +4,10 @@ Redframe runs a built HTML, CSS, and JavaScript directory in a native Linux desk
 
 The Ledger demo uses the same production React bundle in Redframe and Electron. Changing the reporting period changes the numbers and chart and updates the native window title.
 
+## Try the Linux preview
+
+[Download v0.1.0](https://github.com/Asheesh7298/redframe/releases/tag/v0.1.0) and follow the [tester guide](TESTING.md) to verify and run the archives. Choose Notes to try a standalone application or the runtime to package your own frontend. Both require Linux x86-64 with AVX2 and X11 or XWayland. [Report a bug](https://github.com/Asheesh7298/redframe/issues/new?template=bug.yml).
+
 ## Build and run
 
 Use Linux x86-64 with AVX2, [Blood 0.0.28](https://github.com/anomalyco/blood/releases/tag/v0.0.28), Clang 16 or newer, and the X11 and libpng development libraries. On Debian or Ubuntu, the development packages are `libx11-dev` and `libpng-dev`. Use Node.js 24.12 or newer to build the demo. The build downloads and verifies the pinned [Blood Browser 0.1.13](https://github.com/context-dot-dev/blood-browser/releases/tag/v0.1.13) Linux binary.
