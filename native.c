@@ -115,6 +115,19 @@ int32_t redframe_recv(unsigned char *buffer, size_t capacity) {
     }
 }
 
+static XErrorHandler previous_error;
+static int destroyed;
+
+static int window_error(Display *connection, XErrorEvent *error) {
+    // A window can disappear while the renderer is preparing the next frame.
+    if (connection == display && error->resourceid == window &&
+        (error->error_code == BadWindow || error->error_code == BadDrawable)) {
+        destroyed = 1;
+        return 0;
+    }
+    return previous_error(connection, error);
+}
+
 int32_t redframe_open(int32_t w, int32_t h) {
     display = XOpenDisplay(NULL);
     if (!display) return -1;
@@ -131,6 +144,7 @@ int32_t redframe_open(int32_t w, int32_t h) {
     XChangeProperty(display, window, property, cardinal, 32, PropModeReplace, (unsigned char *)&pid, 1);
     close_message = XInternAtom(display, "WM_DELETE_WINDOW", False);
     XSetWMProtocols(display, window, &close_message, 1);
+    previous_error = XSetErrorHandler(window_error);
     XSelectInput(display, window, ExposureMask | ButtonPressMask | ButtonReleaseMask | KeyPressMask | KeyReleaseMask | StructureNotifyMask);
     return 0;
 }
@@ -197,7 +211,11 @@ int32_t redframe_frame(const unsigned char *data, size_t length) {
         free(pixels);
     }
     png_image_free(&png);
-    XMapWindow(display, window);
+    static int mapped;
+    if (!mapped) {
+        XMapWindow(display, window);
+        mapped = 1;
+    }
     paint();
     XSync(display, False);
     return 0;
@@ -247,6 +265,7 @@ int32_t redframe_event(struct Input *out) {
     for (;;) {
         // Lazy imports can request files while the desktop is idle.
         if (!XPending(display)) {
+            if (destroyed) return CLOSE;
             if (head != tail) return BROWSER_MESSAGE;
             struct pollfd sources[] = {
                 { .fd = ConnectionNumber(display), .events = POLLIN },
@@ -259,6 +278,7 @@ int32_t redframe_event(struct Input *out) {
             if (sources[1].revents) return BROWSER_MESSAGE;
             if (!XPending(display)) continue;
         }
+        if (destroyed) return CLOSE;
         XEvent event;
         XNextEvent(display, &event);
         if (event.type == Expose && event.xexpose.count == 0) paint();
